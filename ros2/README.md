@@ -4,7 +4,9 @@
 
 淘宝搜索 **DCar**，认准 **“点浮科技”** 购买。
 
-电脑串口直连车端DFLink口，默认队列v6。`dcaron_interfaces`定义动作/轨迹消息，`dcaron_bridge`提供串口桥、Odom遥测与测试客户端；不包含车端固件，也不是Nav2导航器。
+电脑串口直连车端 DFLink 口。默认使用运动队列，握手确认 v6、v7 或 v8。`dcaron_interfaces` 定义动作和轨迹消息，`dcaron_bridge` 提供串口桥、Odom 遥测与测试客户端。
+
+**[队列收发速查](docs/motion.md#队列收发)**　用 `02 85` 查编号，用 `02 63`、`02 64`、`02 66` 发送带 ID 的运动，按 `6F 85` 回包里的 ID 跟踪每一段。v8 的 `FF 27` 表示末端位置误差至少 5 mm，v6/v7 同码表示合格。
 
 ## 目录
 
@@ -26,7 +28,7 @@ source install/setup.bash
 # Windows CMD改用: call install\local_setup.bat
 ```
 
-车端须已激活/校准、支持队列v6和相应运动能力。USB-TTL 3.3V TTL，460800 / 8N1，TX/RX交叉、GND共地，不经过STM32示例板。关闭占用同一串口的助手和脚本。
+车端须已激活/校准、支持队列 v6 及以上和相应运动能力。USB-TTL 3.3V TTL，460800 / 8N1，TX/RX交叉、GND共地，不经过STM32示例板。关闭占用同一串口的助手和脚本。
 
 ## 一条命令持续操场测试
 
@@ -92,7 +94,7 @@ ros2 run dcaron_bridge trajectory_sequence dcaron_bridge/examples/stadium.yaml -
 
 `dcaron_bridge/config/bridge.yaml`配置频率、地址、运动范围、时限等；launch接受port、enable_cmd_vel、enable_motion_actions、namespace、params_file，前三项直接覆盖配置文件。Odom固定订阅，不设置telemetry选择器。
 默认：任务30s、最大120s、位移2m、转角2π、线速度0.5m/s、角速度1rad/s；telemetry_timeout=2s仅用于缺失告警，重连间隔3s仅用于实际串口故障。
-一个节点独占串口，两个Action互斥，不自动抢占；先取消或等结果。`motion_protocol=queue`默认v6，legacy仅影响单动作编码，不是自动降级；Trajectory始终v6。
+一个节点独占串口，两个 Action 互斥。先取消或等结果。默认 `motion_protocol=queue`，显式指定 `legacy` 只影响单动作编码。Trajectory 始终使用队列，握手失败时不自动降级。
 
 cmd_vel默认关闭，启用后0.5秒无新速度输入尝试零速；非法/超限速度同样终止当前动作并零速。cmd_vel有效输入会打断Action。
 遥测/状态不作为运动门禁；参数、串口连接、队列能力、ACK / DONE、取消及任务时限仍有效。串口故障中止当前任务，重连不重放旧动作；缺失遥测只报告，不关闭仍可用的运动通道。

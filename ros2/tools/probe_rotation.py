@@ -1,6 +1,6 @@
-"""Direct DFLink queue v6 test. No ROS required; motion only with explicit --degrees.
+"""Direct DFLink queue v6+ test. No ROS required; motion only with explicit --degrees.
 
-Run from repository: python ros2/tools/probe_rotation.py --port COM5 --degrees 15
+Run from repository: python ros2/tools/probe_rotation.py --port COM5 --degrees 15 --log rotation.jsonl
 """
 import argparse
 from datetime import datetime, timezone
@@ -34,7 +34,7 @@ def main():
     start = time.monotonic()
     before = after = None
     terminal = None
-    sent_motion = False
+    queue = None
     cleanup_ok = True
 
     def log(event, **fields):
@@ -79,8 +79,7 @@ def main():
                     queue = QueueClient([
                         MotionSpec(0x63, yaw=math.radians(options.degrees),
                                    angular_speed=options.rate, profile=18)
-                    ], lambda data: send(data, 'queue v6 handshake/task/query'))
-                    sent_motion = True  # Cleanup also covers an ambiguous partial send.
+                    ], lambda data: send(data, 'queue handshake/task/query'))
                     deadline = time.monotonic() + options.timeout
                     while time.monotonic() < deadline and not queue.done:
                         queue.tick(time.monotonic())
@@ -97,10 +96,14 @@ def main():
                 delta = math.atan2(math.sin(after.rpy[2] - before.rpy[2]),
                                    math.cos(after.rpy[2] - before.rpy[2]))
                 log('summary', requested_deg=options.degrees, measured_delta_deg=math.degrees(delta),
-                    terminal_notice=terminal, before_position_m=before.position,
+                    queue_version=queue.version if queue else None, terminal_notice=terminal,
+                    warning=queue.is_warning(terminal) if queue and queue.done else None,
+                    before_position_m=before.position,
                     after_position_m=after.position)
             finally:
-                if sent_motion:
+                # Never cancel someone else's queue on a failed capability/ID probe.
+                # QueueClient sets this flag before the first (possibly partial) motion write.
+                if queue and queue.motion_started:
                     try:
                         try:
                             send(frame(2, 0x85, b'\x04'), 'cancel queue')
@@ -120,7 +123,8 @@ def main():
     finally:
         options.log.parent.mkdir(parents=True, exist_ok=True)
         options.log.write_text('\n'.join(json.dumps(row, ensure_ascii=False) for row in records) + '\n', encoding='utf-8')
-    return 0 if cleanup_ok and (not options.degrees or terminal in (0, 0x27)) else 1
+    passed = queue is None or (queue.done and not queue.is_warning(terminal))
+    return 0 if cleanup_ok and passed else 1
 
 
 if __name__ == '__main__':

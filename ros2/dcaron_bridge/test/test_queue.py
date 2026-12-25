@@ -1,7 +1,7 @@
 import unittest,struct,math
 from dcaron_bridge.motion import MotionSpec
 from dcaron_bridge.protocol import Parser,frame
-from dcaron_bridge.queue import QueueClient,encode,validate
+from dcaron_bridge.queue import QueueClient,QueueFault,encode,validate
 
 def reply(p,n,i):return Parser().feed(frame(0x6f,0x85,struct.pack('<BBH',p,n,i),151,1))[0]
 class QueueTests(unittest.TestCase):
@@ -28,9 +28,9 @@ class QueueTests(unittest.TestCase):
         self.assertEqual(set(q.pending),{65535,1})
         self.assertEqual(Parser().feed(tx[-1])[0].b,0x64)
 
-    def ready(self,specs=None,sequential=False):
+    def ready(self,specs=None,sequential=False,version=6,first_id=65535):
         tx=[];q=QueueClient(specs or [MotionSpec(100,x=.1,speed=.1,profile=18)]*3,tx.append,sequential=sequential)
-        q.tick(0);q.receive(reply(16,0x21,6));q.tick(.01);q.receive(reply(16,0x28,65535));return q,tx
+        q.tick(0);q.receive(reply(16,0x21,version));q.tick(.01);q.receive(reply(16,0x28,first_id));return q,tx
     def test_wire(self):
         f=Parser().feed(encode(MotionSpec(100,x=.1,speed=.06,profile=18),7))[0]
         self.assertEqual(f.payload,struct.pack('<iiiBH',1000,0,600,18,7))
@@ -53,6 +53,7 @@ class QueueTests(unittest.TestCase):
         q,tx=self.ready();q.tick(.02);first=tx[-1];q.receive(reply(255,0x11,65535));q.tick(.6);self.assertEqual(first,tx[-1]);self.assertEqual(q.cursor,1)
         with self.assertRaises(ValueError):q.receive(reply(255,0x26,65535))
         q=QueueClient([MotionSpec(100,x=.1,speed=.1,profile=18)],lambda _:None)
+        q.tick(0)
         with self.assertRaises(ValueError):q.receive(reply(16,0x21,5))
     def test_wrong_address_and_id_ignored(self):
         q,tx=self.ready();q.tick(.02);q.receive(reply(255,0,7));q.receive(reply(255,0,0));self.assertFalse(q.completed)
@@ -78,4 +79,59 @@ class QueueTests(unittest.TestCase):
             q=QueueClient([MotionSpec(100,x=.1,speed=.1,profile=18)],lambda _:None)
             q.tick(0);q.receive(reply(16,0x21,7));q.tick(.01);q.receive(reply(16,0x28,1));q.tick(.02)
             with self.assertRaises(ValueError):q.receive(reply(process,notice,1))
+    def test_terminal_notice_depends_on_queue_version(self):
+        for version in (6, 7, 8):
+            for notice in (0x24, 0x26, 0x27):
+                with self.subTest(version=version, notice=notice):
+                    q, _ = self.ready([MotionSpec(100, x=.1, speed=.1, profile=18)]*2,
+                                      version=version, first_id=42)
+                    q.tick(.02)
+                    if version == 6 and notice != 0x27:
+                        with self.assertRaises(QueueFault):
+                            q.receive(reply(255, notice, 42))
+                        continue
+                    q.receive(reply(255, notice, 42))
+                    q.tick(.03)
+                    q.receive(reply(255, 0, 42))  # Late duplicate cannot overwrite a warning.
+                    q.receive(reply(255, 0, 43))
+                    self.assertTrue(q.done)
+                    self.assertEqual(q.final_notice, notice)
+                    self.assertEqual(q.is_warning(q.final_notice), version >= 8 or notice != 0x27)
+
+    def test_management_replies_do_not_acknowledge_or_finish_motion(self):
+        q, tx = self.ready(version=8, first_id=8)  # Version and first ID deliberately match.
+        self.assertEqual(tx[:2], [frame(2, 0x85, b'\x00'), frame(2, 0x85, b'\x07')])
+        q.tick(.02)
+        for packet in (reply(16, 0x21, 8), reply(16, 0x28, 8), reply(255, 0, 0)):
+            q.receive(packet)
+        q.tick(.03)
+        self.assertFalse(q.pending[8]['accepted'])
+        self.assertIsNone(q.feedback)
+        self.assertEqual(len(tx), 3)
+        q.receive(reply(254, 0x25, 8))
+        q.receive(reply(0, 0x10, 8))  # Delayed admission ACK must not rewind progress.
+        self.assertEqual(q.feedback, (8, 0, 254, 0x25))
+        self.assertFalse(q.completed)
+        with self.assertRaises(QueueFault):
+            q.receive(reply(254, 0x27, 8))
+
+    def test_next_id_requires_a_query_and_an_empty_queue(self):
+        q = QueueClient([MotionSpec(100, x=.1, speed=.1, profile=18)], lambda _: None)
+        q.tick(0)
+        q.receive(reply(16, 0x21, 8))
+        q.receive(reply(16, 0x28, 42))  # Stale reply before 07 was sent.
+        q.tick(.01)
+        self.assertFalse(q.motion_started)
+        with self.assertRaises(ValueError):
+            q.receive(reply(13, 0x28, 42))
+        self.assertFalse(q.motion_started)
+
+    def test_global_stop_has_no_task_id(self):
+        for notice in (0x12, 0x22, 0x23):
+            q, _ = self.ready(version=8)
+            q.tick(.02)
+            with self.assertRaises(QueueFault) as caught:
+                q.receive(reply(255, notice, 0))
+            self.assertEqual(caught.exception.notice, notice)
+            self.assertFalse(q.completed)
 if __name__=='__main__':unittest.main()

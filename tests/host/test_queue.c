@@ -5,8 +5,8 @@
 volatile u32 g_local_tick_ms;
 void DFCom_Poll(void) {}
 static u8 tx[100],txlen;
-static u8 no_reply,drop_ack,tx_error,split_at,fast_notice;
-static unsigned stop_count;
+static u8 no_reply,drop_ack,tx_error,split_at,fast_notice,late_query,full_once;
+static unsigned stop_count,next_queries;
 static u16 capability=6;
 static u8 available=16;
 static u16 next_id=65535;
@@ -31,11 +31,17 @@ u8 USART1_Send_By_DMA(u8 *b,u8 len){
     if(no_reply)return 0;
     if(b[4]==0x85){
         if(b[6]==0)reply(16,0x21,capability);
-        if(b[6]==7)reply(available,0x28,next_id);
+        if(b[6]==7){
+            next_queries++;
+            assert(b[3]==2 && b[5]==1 && len==10);
+            reply(available,0x28,next_id);
+            if(late_query)reply(16,0x21,capability);
+        }
         if(b[6]==5)reply(255,0,(u16)b[7]|((u16)b[8]<<8));
     }else if(b[4]>=0x63 && b[4]<=0x66){
         id=(u16)b[4+b[5]]|((u16)b[5+b[5]]<<8);
         if(drop_ack){drop_ack=0;return 0;}
+        if(full_once){full_once=0;assert(id==43);reply(255,0x11,id);return 0;}
         reply(fast_notice?255:0,fast_notice?fast_notice:0x10,id);
     }
     return 0;
@@ -108,20 +114,47 @@ int main(void){
     telemetry_reply(0x80,50,4);
     telemetry_reply(0x80,51,3);
     assert(g_odom.frame_count==2 && g_dfcom_rx_diag.odom_rejected==2);
-    /* v7 terminal warnings consume one result without cancelling subsequent IDs. */
-    capability=7;assert(DFQueue_Begin());
-    for(i=0;i<2;i++) {
-        unsigned stops_before=stop_count;u8 warning=i?0x26:0x24;
-        a=DFQueue_Rotate(1,.5f);b=DFQueue_Rotate(1,.5f);assert(a && b);
-        reply(255,warning,a);reply(0,0x10,a); /* late ACK cannot erase warning */
-        assert(DFQueue_Wait(a,100)==4); /* distinct WARN result, not DONE */
-        assert(DFQueue_LastNotice()==warning && stop_count==stops_before);
-        reply(255,0,b);assert(DFQueue_Wait(b,100)==DF_QUEUE_WAIT_DONE);
-        fast_notice=warning;a=DFQueue_Rotate(1,.5f);fast_notice=0;
-        assert(a && DFQueue_Wait(a,100)==4 && stop_count==stops_before);
+    /* 0x27 means in tolerance on v6/v7 and position warning from v8 on. */
+    next_id=42;
+    for(capability=7;capability<=8;capability++) {
+        const u8 notices[]={0x24,0x26,0x27};
+        assert(DFQueue_Begin());
+        for(i=0;i<3;i++) {
+            unsigned stops_before=stop_count;
+            u8 notice=notices[i];
+            u8 expected=(notice==0x27 && capability==7)?DF_QUEUE_WAIT_DONE:DF_QUEUE_WAIT_WARN;
+            a=DFQueue_Linear(.1f,0,.1f,0,18);b=DFQueue_Rotate(1,.5f);assert(a && b);
+            reply(255,notice,a);reply(255,notice,a);reply(0,0x10,a); /* duplicate and late ACK */
+            assert(DFQueue_Wait(a,100)==expected);
+            assert(DFQueue_LastNotice()==notice && stop_count==stops_before);
+            reply(255,0,b);assert(DFQueue_Wait(b,100)==DF_QUEUE_WAIT_DONE);
+            /* A fast terminal can be the first observable admission result. */
+            fast_notice=notice;a=DFQueue_Linear(.1f,0,.1f,0,18);fast_notice=0;
+            assert(a && DFQueue_Wait(a,100)==expected && stop_count==stops_before);
+        }
     }
+    capability=8;next_queries=0;late_query=1;assert(DFQueue_Begin());late_query=0;
+    a=DFQueue_Linear(.1f,0,.1f,0,18);assert(a==42);
+    reply(65,0,a);reply(16,0x28,a);reply(16,0x21,a);reply(255,0,0);reply(0,0x10,a);
+    reply(255,0x11,a); /* A delayed full response cannot undo admission. */
+    assert(DFQueue_Status(a,&p,&n) && p==65 && n==0);
+    reply(254,0x25,a);reply(100,0,a);
+    assert(DFQueue_Status(a,&p,&n) && p==254 && n==0x25);
+    reply(255,0,a);assert(DFQueue_Wait(a,100)==DF_QUEUE_WAIT_DONE);
+    /* 'Full' on the first attempt is retryable with the same ID. */
+    full_once=1;b=DFQueue_Rotate(1,.5f);assert(b==43 && !full_once && next_queries==1);
+    reply(255,0,b);assert(DFQueue_Wait(b,100)==DF_QUEUE_WAIT_DONE);
     a=DFQueue_Rotate(1,.5f);reply(255,0x22,a);
     assert(DFQueue_Wait(a,100)==DF_QUEUE_WAIT_FAULT);
+    /* If the task-specific fault was lost, the batch stop must block new motion. */
+    assert(DFQueue_Begin());a=DFQueue_Rotate(1,.5f);assert(a);
+    reply(15,0x14,0);reply(255,0,0);
+    assert(DFQueue_Status(a,&p,&n) && p==0 && n==0x10);
+    reply(255,0x23,0);
+    assert(DFQueue_Wait(a,100)==DF_QUEUE_WAIT_FAULT && DFQueue_LastNotice()==0x23);
+    assert(DFQueue_Begin());a=DFQueue_Rotate(1,.5f);assert(a);
+    reply(255,0x22,0);
+    assert(!DFQueue_Rotate(1,.5f) && DFQueue_LastNotice()==0x22);
     capability=6;assert(DFQueue_Begin());a=DFQueue_Rotate(1,.5f);reply(255,0x24,a);
     assert(DFQueue_Wait(a,100)==DF_QUEUE_WAIT_FAULT);
     puts("queue wire, rollover, duplicate, trim, query, failures and fragmented/coalesced RX passed");return 0;

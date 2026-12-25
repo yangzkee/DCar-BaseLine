@@ -16,8 +16,28 @@ import xml.etree.ElementTree as ET
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def check_queue_examples():
+    """Validate the copyable DF-Link frames, including both directions of the ID 42 example."""
+    path = ROOT / 'docs/DFLink-v6.md'
+    packets = set()
+    for number, line in enumerate(path.read_text(encoding='utf-8').splitlines(), 1):
+        match = re.search(r'(?:^|`)(DF [0-9A-F]{2} [^`]+)', line)
+        if not match:
+            continue
+        where = f'{path.name}:{number}'
+        frame = bytes.fromhex(match.group(1))
+        assert len(frame) >= 9 and len(frame) == frame[5] + 9, f'{where}: LEN'
+        assert frame[0] == 0xDF and frame[-3] == 0xFD, f'{where}: delimiters'
+        assert sum(frame[:-2]) & 0xFFFF == int.from_bytes(frame[-2:], 'little'), f'{where}: checksum'
+        packets.add(frame[1:-3])
+    for expected in ('01 97 02 85 01 07', '97 01 6F 85 04 10 28 2A 00',
+                     '97 01 6F 85 04 00 10 2A 00', '97 01 6F 85 04 FF 00 2A 00'):
+        assert bytes.fromhex(expected) in packets, f'Missing queue example: {expected}'
+
+
 def static_checks():
     """Check current documentation links, project sources and mirrored public files once."""
+    check_queue_examples()
     for path in ROOT.rglob('*.md'):
         relative = path.relative_to(ROOT)
         if any(part.startswith('.') for part in relative.parts):

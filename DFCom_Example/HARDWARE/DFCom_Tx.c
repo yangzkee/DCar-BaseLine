@@ -1,4 +1,4 @@
-/* DCar发送实现。当前队列v6 API位于本文件后半段，参数固定SI。
+/* DCar发送实现。当前队列v6+ API位于本文件后半段，参数固定SI。
  * 无ID Cmd_Move_*读取单位开关，发送后不等运动完成；不能夹入活动队列。
  * 两类接口共用组帧和DMA发送。队列回包由Rx验证后交给DFQueue_Receive。
  * 运动S32定点编码为SI值乘10000；详见docs/DFLink-v6.md。
@@ -401,8 +401,9 @@ void Cmd_Query_DcarState(void)
 }
 
 /* ===========================================================================
- * 队列 v6：应用调用 DFQueue_*，接收中断经 DFQueue_Receive 更新任务状态。
- * 共享本文件的组帧/DMA发送函数。使用固定8槽，无堆内存；仅接收函数在中断调用。
+ * 简单队列 v6+：02/85 管理队列，02/63、64、66 携带任务 ID 入队。
+ * 两者均回 6F/85 [process, notice, ID低, ID高]，先区分查询应答再匹配任务。
+ * 共享本文件的组帧/DMA发送函数。使用固定8槽，无堆内存。主循环由 DFCom_Poll 分发收帧。
  * 与前面的无任务ID Cmd_Move_* 编码不同，单位固定为 SI。
  * ===========================================================================*/
 #include <math.h>
@@ -417,10 +418,10 @@ typedef struct {
 
 static DFQueueSlot q_slots[DF_QUEUE_MAX_TASKS];
 static volatile u16 q_query_id;
-static volatile u8 q_query_notice;
 static volatile u8 q_query_process;
-static volatile u8 q_query_ready;
+static volatile u8 q_expected_notice; /* 非零时等待握手应答，收到匹配帧后清零。 */
 static volatile u8 q_enabled;
+static u8 q_stop_notice; /* 整队中止与单条任务终态分开记录。 */
 static u16 q_version;
 static u16 q_next;
 static const char *q_error = "none";
@@ -451,19 +452,34 @@ void DFQueue_Receive(const u8 *payload, u8 length)
     if (length != 4) return;
     id = (u16)payload[2] | ((u16)payload[3] << 8);
     if (payload[1] == 0x21 || payload[1] == 0x28) {
+        /* 查能力返回版本，查编号返回下一可用 ID。迟到的握手回包不能覆盖结果。 */
+        if (payload[1] != q_expected_notice) return;
         q_query_id = id;
-        q_query_notice = payload[1];
         q_query_process = payload[0];
-        q_query_ready = 1;
+        q_expected_notice = 0;
         return;
     }
-    if (!q_enabled || !id) return;  /* ID0不是某条任务的完成回包。 */
+    if (!q_enabled) return;
+    if (!id) {
+        /* 只有整队取消、里程计异常、超时会中止等待。空位回复及正常队尾不结算任何 ID。 */
+        if (payload[0] == 255 && (payload[1] == 0x12 || payload[1] == 0x22 || payload[1] == 0x23)) {
+            for (i = 0; i < DF_QUEUE_MAX_TASKS; i++) {
+                if (q_slots[i].id && (!q_slots[i].received || q_slots[i].process != 255 || q_slots[i].notice == 0x11)) {
+                    q_stop_notice = payload[1];
+                    break;
+                }
+            }
+        }
+        return;
+    }
     for (i = 0; i < DF_QUEUE_MAX_TASKS; i++) {
         if (q_slots[i].id != id) continue;
-        /* 终态保持：重复完成、迟到ACK或进度不能重新打开已经结束的任务。
-         * 0x11是队列满，需要原ID重试，不是已完成。
-         */
-        if (q_slots[i].received && q_slots[i].process == 255 && q_slots[i].notice != 0x11) return;
+        /* 0x11 表示队列满，允许用原 ID 重试。其余已确认状态不能被迟到帧回退。 */
+        if (q_slots[i].received && q_slots[i].notice != 0x11) {
+            if (q_slots[i].process == 255) return;                 /* 保留首次终态 */
+            if (payload[1] == 0x10 || payload[1] == 0x11) return; /* 已入队 */
+            if (q_slots[i].notice == 0x25 && payload[0] != 255) return; /* 微调只等终态 */
+        }
         q_slots[i].process = payload[0];
         q_slots[i].notice = payload[1];
         q_slots[i].received = 1;
@@ -476,19 +492,21 @@ static u8 q_query(u8 operation, u8 expected_notice)
     u8 attempt;
     u32 start;
     for (attempt = 0; attempt < 3; attempt++) {
-        q_query_ready = 0;
+        q_expected_notice = expected_notice;
         if (!q_manage(operation, 0)) {
+            q_expected_notice = 0;
             q_error = "DMA transmission failed";
             return 0;
         }
         start = g_local_tick_ms;
         while ((u32)(g_local_tick_ms - start) < 500) {
-            if (q_query_ready && q_query_notice == expected_notice) return 1;
+            if (!q_expected_notice) return 1;
             DFCom_Poll();
             delay_ms(1);
         }
     }
-    q_error = "queue query timed out; check link and v6 firmware";
+    q_expected_notice = 0;
+    q_error = "queue query timed out; check link and v6+ firmware";
     return 0;
 }
 
@@ -518,6 +536,7 @@ u8 DFQueue_Begin(void)
     }
     memset(q_slots, 0, sizeof(q_slots));
     q_next = q_query_id;
+    q_stop_notice = 0;
     q_enabled = 1;
     return 1;
 }
@@ -535,6 +554,16 @@ void DFQueue_Cancel(void)
     send_frame(frame, finalize_frame(frame, 12));
     q_enabled = 0;
     memset(q_slots, 0, sizeof(q_slots));
+}
+
+/* 在调用者上下文处理，避免从解析回调中嵌套发送。 */
+static u8 q_stopped(void)
+{
+    if (!q_stop_notice) return 0;
+    q_last_notice = q_stop_notice;
+    q_error = "device stopped the queue";
+    DFQueue_Cancel();
+    return 1;
 }
 
 u8 DFQueue_Status(u16 id, u8 *process, u8 *notice)
@@ -564,6 +593,15 @@ static u8 q_number(u8 *destination, float value)
     return 1;
 }
 
+/* 首帧就收到终态和正常 Wait 共用判据，版本取自 02/85 00 的应答。 */
+static u8 q_terminal_result(u8 notice)
+{
+    if (notice == 0 || (q_version < 8 && notice == 0x27)) return DF_QUEUE_WAIT_DONE;
+    if (q_version >= 7 && (notice == 0x24 || notice == 0x26)) return DF_QUEUE_WAIT_WARN;
+    if (q_version >= 8 && notice == 0x27) return DF_QUEUE_WAIT_WARN;
+    return DF_QUEUE_WAIT_FAULT;
+}
+
 static u16 q_submit(u8 command, const float *values, u8 count, u8 grade)
 {
     u8 frame[28];
@@ -581,6 +619,7 @@ static u16 q_submit(u8 command, const float *values, u8 count, u8 grade)
         q_error = "call DFQueue_Begin successfully before submitting";
         return 0;
     }
+    if (q_stopped()) return 0;
     if (grade < DF_ACCEL_VERY_LOW || grade > DF_ACCEL_VERY_HIGH) {
         q_error = "acceleration grade must be 16..20";
         return 0;
@@ -604,10 +643,11 @@ static u16 q_submit(u8 command, const float *values, u8 count, u8 grade)
     id = q_next;
     frame[6 + length] = (u8)id;
     frame[7 + length] = (u8)(id >> 8);
-    /* 先登记ID再启动DMA，保证极快的中断回包也能找到任务。 */
+    /* 先登记 ID 再启动 DMA，快速回包也能匹配到任务。 */
     q_slots[slot].received = 0;
     q_slots[slot].id = id;
     for (attempt = 0; attempt < 3; attempt++) {
+        if (q_stopped()) return 0;
         if (!send_frame(frame, finalize_frame(frame, length + 2))) {
             q_error = "DMA transmission failed";
             DFQueue_Cancel();
@@ -615,9 +655,12 @@ static u16 q_submit(u8 command, const float *values, u8 count, u8 grade)
         }
         start = g_local_tick_ms;
         while ((u32)(g_local_tick_ms - start) < 500) {
+            if (q_stopped()) return 0;
             if (DFQueue_Status(id, &process, &notice)) {
-                if (notice == 0 || notice == 0x10 || notice == 0x25 || notice == 0x27 ||
-                    (q_version >= 7 && process == 255 && (notice == 0x24 || notice == 0x26))) {
+                if ((process == 0 && notice == 0x10) ||
+                    (process > 0 && process < 255 && notice == 0) ||
+                    (process == 254 && notice == 0x25) ||
+                    (process == 255 && q_terminal_result(notice) != DF_QUEUE_WAIT_FAULT)) {
                     q_next = id == 65535 ? 1 : (u16)(id + 1);
                     return id;  /* 入队确认或后续状态，不表示动作已结束。 */
                 }
@@ -680,19 +723,17 @@ u8 DFQueue_Wait(u16 id, u32 timeout_ms)
         return DF_QUEUE_WAIT_TIMEOUT;
     }
     while ((u32)(g_local_tick_ms - start) < timeout_ms) {
+        if (q_stopped()) return DF_QUEUE_WAIT_FAULT;
         if (DFQueue_Status(id, &process, &notice) && process == 255 && notice != 0x11) {
+            u8 result = q_terminal_result(notice);
             q_last_notice = notice;
-            if (q_version >= 7 && (notice == 0x24 || notice == 0x26)) {
-                for (i = 0; i < DF_QUEUE_MAX_TASKS; i++) if (q_slots[i].id == id) q_slots[i].id = 0;
-                return DF_QUEUE_WAIT_WARN; /* Segment retired, not precision success. */
-            }
-            if (notice != 0 && notice != 0x27) {
+            if (result == DF_QUEUE_WAIT_FAULT) {
                 q_error = "device reported task failure";
                 DFQueue_Cancel();
                 return DF_QUEUE_WAIT_FAULT;
             }
             for (i = 0; i < DF_QUEUE_MAX_TASKS; i++) if (q_slots[i].id == id) q_slots[i].id = 0;
-            return DF_QUEUE_WAIT_DONE;
+            return result;
         }
         /* 已入队任务丢失终止帧时查结果，不重复创建运动。 */
         if ((u32)(g_local_tick_ms - last) >= 500) { q_manage(5, id); last = g_local_tick_ms; }

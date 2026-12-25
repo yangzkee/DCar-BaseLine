@@ -176,7 +176,7 @@ class MotionActions:
                 active['handle'].publish_feedback(feedback)
             if queue.done:
                 message = ('Queue finished with segment warnings; precision not guaranteed'
-                           if queue.final_notice in (0x24,0x26) else 'All task IDs completed')
+                           if queue.is_warning(queue.final_notice) else 'All task IDs completed')
                 self.finish('succeeded',queue.final_notice,message)
             return
         try:

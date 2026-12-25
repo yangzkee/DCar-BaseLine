@@ -6,7 +6,23 @@
 
 程序运行在外部 STM32、Arduino 或电脑上，通过串口控制 DCar / DcarON，接收任务结果、状态与里程计；本仓库不包含车端主控固件。
 
-现成测试统一为**四段操场持续循环**，不需要选择路线或修改运动开关。遥测只订阅、解析和使用 Odom；遥测 / 状态只报告，不决定运动是否启动，运动必须获得相应任务完成回包。
+## 先看懂运动队列
+
+**查号用 `02 85`，发运动用动作自己的 B，带 ID 的任务统一回 `6F 85`。** 下表按十六进制列出 A、B 和数据区。可复制的完整帧见 [DF-Link 收发对照与连续入队示例](docs/DFLink-v6.md)。
+
+| 步骤 | 上位机 → 小车 | 小车 → 上位机 | 含义 |
+|---|---|---|---|
+| 查能力 | `02 85` 发 `00` | `6F 85` 回 `10 21 08 00` | 16 个槽位，队列版本 8 |
+| 查编号 | `02 85` 发 `07` | `6F 85` 回 `10 28 2A 00` | 16 个空位，下一可用 ID 为 42 |
+| 发直线 | `02 64` 末尾带 `2A 00` | `6F 85` 回 `00 10 2A 00` | 42 已入队，此时可发下一段 |
+| 发圆弧 | `02 66` 末尾带 `2B 00` | `6F 85` 回 `00 10 2B 00` | 43 已入队，小车自行衔接 |
+| 等结果 | 持续收帧 | `6F 85` 回 `FF 00 2A 00` | 42 正常结束，继续跟踪 43 |
+
+每批先查一次起始编号。查询结果中的 `2A 00` 是一个 16 位编号，低字节在前。原地旋转用 `02 63`，平移并旋转用扩展的 `02 64`。小车不会在换段时主动发 `28` 索要下一段。
+
+从 [STM32 主循环](DFCom_Example/USER/main.c) 或 [ROS 2 队列客户端](ros2/dcaron_bridge/dcaron_bridge/queue.py) 开始。Arduino 示例沿用无 ID 的单段接口。**车端已升级队列 v8 时，请同时更新客户端**，旧程序可能把位置误差 ≥ 5 mm 的 `FF 27` 当作合格。
+
+**注意**　操场例程会自动循环执行四段运动。握手成功后，即使缺少 Odom 或状态回包，也可能开始运动。请先确认场地与停车条件。离线了解协议可直接阅读示例帧或执行第 12 节的检查。
 
 ## 目录
 
@@ -33,25 +49,25 @@
 | [DFCom_Arduino](DFCom_Arduino/README.md) | Uno / Nano（ATmega328P） | 库版与免安装库的单文件版，API 和操场路线相同 | Arduino IDE 打开 `DcarON_Stadium.ino` 或 `DcarON_Stadium_AllInOne.ino` |
 | [ros2](ros2/README.md) | 电脑或 ROS 2 应用 | 串口桥、Odom话题、IMU、单动作和队列轨迹 Action、持续操场测试 | `stadium_test.launch.py` |
 
-Example 与 PatchOnly 的能力相同，差别在工程依赖是否齐全。STM32 和 ROS 使用队列 v6；Arduino 使用无任务 ID 的逐条接口，不能照抄 `DFQueue_*` 或加速度档位 16..20。四个目录任选适合的平台，不是依次安装的组件。
+Example 与 PatchOnly 的能力相同，差别在工程依赖是否齐全。STM32 和 ROS 使用队列 v6 及以上；Arduino 使用无任务 ID 的逐条接口，不能照抄 `DFQueue_*` 或加速度档位 16..20。四个目录任选适合的平台，不是依次安装的组件。
 
 <a id="现成功能"></a>
 ## 2. 下载后有什么功能
 
 | 平台 | 启动与运动 | 接收与日志 | 失败处理 |
 |---|---|---|---|
-| STM32 Example / PatchOnly | 双停车初始化；固定观察窗口；倒计时 3 秒；四条任务连续入队，整圈完成后立即下一圈 | USART1 循环 DMA 持续收帧，主循环解析；Odom 请求 10Hz；USART2 非阻塞日志；每秒字节数与Odom帧诊断 | v6 握手、ACK、DONE 和超时必须通过；任务失败取消 / 零速，停止发新圈，继续收帧 |
+| STM32 Example / PatchOnly | 双停车初始化；固定观察窗口；倒计时 3 秒；四条任务连续入队，整圈完成后立即下一圈 | USART1 循环 DMA 持续收帧，主循环解析；Odom 请求 10Hz；USART2 非阻塞日志；每秒字节数与Odom帧诊断 | 至少 v6，逐段检查入队与终态；任务失败取消 / 零速，停止发新圈，继续收帧 |
 | Arduino 库版 / 单文件版 | 双停车初始化；固定观察窗口；等待 3 秒；四段逐条发、逐条等完成；完成后立即下一圈 | 硬件串口持续轮询；独立 Odom 数据、时间戳与计数；不使用 SoftwareSerial 日志 | 任一等待失败发零速，停止后续段；保留收帧服务 |
 | ROS 持续测试入口 | 一条 launch 命令启动桥接及操场客户端；每圈成功后再提交下一圈 | 只请求 Odom，发布里程计和接收统计，IMU按配置发布；过期数据不继续发布 | 参数、串口、队列结果和任务时限约束；测试失败结束 launch；重连不重放旧目标 |
 
 遥测或状态没有回传时，运动仍可按任务协议运行；**运动成功与遥测验收是两项独立结论**。先完成车辆激活 / 校准，程序的状态查询不会替你校准。
 循环无额外圈间延时、无需按键或复位；车端仍可能逐段减速或微调，不能将“持续循环”理解为全程恒速、零停顿。
 
-### Beta 队列警告兼容（2026-10-27）
+### 队列版本与警告
 
-本次车端 v4.2.10 Beta 的直线/平移转向、提前衔接、结束锁头及验证边界，见 [Beta v4.2.10 对接说明](docs/Beta_v4.2.10_运动对接.md)。现有 `DFQueue_Linear` 与 ROS `command=100` 可直接使用，无需更换帧格式；需要衔接时应提前提交后续段。
+按能力回包选择处理规则。历史直线、平移转向、提前衔接和结束锁头说明见 [Beta v4.2.10 对接记录](docs/Beta_v4.2.10_运动对接.md)。
 
-STM32 Example/PatchOnly 与 ROS 握手确认队列版本 ≥7 后，将 `process=255` 且 `notice=0x24/0x26` 视为“本段警告退段”，保留原码并继续后续任务，不主动取消或发零速；这不表示本段达到精度。STM32 `DFQueue_Wait()` 新增 `DF_QUEUE_WAIT_WARN=4`，示例打印 WARNING；自有调用方也须显式处理此返回值。ROS 在 feedback 保留每段警告，最终结果的 notice/message 保留警告；success 表示队列流程结束，不代表所有段精确完成。版本6保持原有故障处理，通信超时及其他故障处理不变。Arduino 无任务ID的接口不作此放宽。
+STM32 的 `DFQueue_Wait()` 会返回 `DF_QUEUE_WAIT_WARN=4`，示例打印 WARNING 后继续。ROS 2 通过 feedback 和结果的 notice/message 保留警告。整圈完成后仍需检查各段精度。通信超时和设备故障保留停止处理。
 
 <a id="下载接线"></a>
 ## 3. 下载、接线与车端要求
@@ -70,7 +86,7 @@ cd DCar-BaseLine
 | Arduino 硬件 Serial | D1 TX 经 5V→3.3V 转换 → 车 USART3 RX/PB11；D0 RX ← 车 TX/PB10；GND 共地，确认电平兼容 | 115200，8N1 |
 | 电脑 ROS | USB-TTL TX/RX 与车 DFLink 口交叉，GND 共地；直接连车，不经过示例 STM32 | 460800，8N1，3.3V TTL |
 
-操场末段需要边平移边旋转，要求全向 / 麦克纳姆底盘。STM32 / ROS 需要队列 v6 及带 ID 的完成回包；Arduino 需要无 ID 运动与完成回包。统一订阅 Odom，车端按 DCar 型号自动提供相应数据，用户无需选择 Odom 模式。专业版（Pro）提供全量 Odom；非专业版提供普通 Odom，包含航向、车体系/固定里程计系速度、位置和时间戳。普通 Odom 的 roll/pitch、三轴加速度、三轴角速度为零占位，不代表真实 IMU 测量。ROS默认不发布IMU，Pro需要时在配置中设置 `publish_imu: true`。
+操场末段需要边平移边旋转，要求全向 / 麦克纳姆底盘。STM32 / ROS 需要队列 v6 或更高版本及带 ID 的完成回包；Arduino 需要无 ID 运动与完成回包。统一订阅 Odom，车端按 DCar 型号自动提供相应数据，用户无需选择 Odom 模式。专业版（Pro）提供全量 Odom；非专业版提供普通 Odom，包含航向、车体系/固定里程计系速度、位置和时间戳。普通 Odom 的 roll/pitch、三轴加速度、三轴角速度为零占位，不代表真实 IMU 测量。ROS默认不发布IMU，Pro需要时在配置中设置 `publish_imu: true`。
 本仓库不提供可保证兼容的车端烧录包；队列能力由握手确认，遥测能力由实际回传格式确认。
 
 <a id="stm32测试"></a>
@@ -79,7 +95,7 @@ cd DCar-BaseLine
 1. 使用 Keil MDK5 / ARM Compiler 5 打开 [Template.uvprojx](DFCom_Example/USER/Template.uvprojx)，启用 **Use MicroLIB**，编译。
 2. Debug / Utilities 选择自己的 ST-Link，使用 SWD，确认目标为 STM32F103C8，Flash 起始 `0x08000000`、64KB，RAM 起始 `0x20000000`、20KB。BOOT0=0，建议 BOOT1=0。下载器需根据实物配置，不预选某个人的序列号。
 3. 将程序烧录到外部板，按表接车端和 115200 日志终端。车辆放到适合操场运动的场地；复位后会自动运动。
-4. 观察 `[LAP] START 1`、每圈四条 DONE、`[LAP] DONE 1`、`START 2` 持续出现，并按[验收表](#验收标准)检查。
+4. 观察 `[LAP] START 1`、每圈四条 DONE 或 WARNING、`[LAP] DONE 1`、`START 2` 持续出现，并按[验收表](#验收标准)检查。
 
 每段运动的速度、加速度档位及其他参数直接写在调用行中，可逐行独立调整；行尾注释说明单位、正负方向、取值和修改效果。STM32改 `USER/main.c`，Arduino改草图的 `loop()`，ROS改 `ros2/dcaron_bridge/examples/stadium.yaml`。STM32/ROS队列档位填16～20；Arduino最后的0/1/2是运动模式，不是队列档位。
 
@@ -96,11 +112,11 @@ STM32 声明见 [DFCom.h](DFCom_Example/HARDWARE/DFCom.h)，组帧与任务管�
 
 | 函数 | 参数、作用 | 返回值 / 判定 |
 |---|---|---|
-| `DFQueue_Begin()` | 查询队列 v6 能力、空闲状态与下一任务 ID | 1 成功、0 失败，不自动改用另一协议 |
+| `DFQueue_Begin()` | 查询队列能力（至少 v6）、空闲状态与下一任务 ID | 1 成功、0 失败，不自动改用另一协议 |
 | `DFQueue_Linear(x,y,speed,yaw,grade)` | 相对段起点平移 x/y 米；speed 为正 m/s；同时转 yaw 弧度；负 x 后退 | 非零 ID 表示确认入队，0 失败 |
 | `DFQueue_Rotate(yaw,omega)` | 原地相对转角，正 yaw 左转，omega 为正 rad/s | 非零 ID 仅表示入队 |
 | `DFQueue_Arc(radius,yaw,signed_speed,grade)` | 正半径米、相对转角弧度；有符号速度 m/s，负值倒行 | 非零 ID 仅表示入队 |
-| `DFQueue_Wait(id,timeout_ms)` | 等任务终态，内部持续 Poll | 1 DONE；2 超时 / 未知 ID / 零时限；3 设备故障；4 WARN（握手版本≥7的0x24/0x26）。timeout 必须 >0；DONE/WARN消费结果并释放槽 |
+| `DFQueue_Wait(id,timeout_ms)` | 等任务终态，内部持续 Poll | 1 DONE；2 超时 / 未知 ID / 零时限；3 设备故障；4 WARN（v7 起的 0x24/0x26，v8 起的 0x27）。timeout 必须 >0；DONE/WARN消费结果并释放槽 |
 | `DFQueue_Status(id,&process,&notice)` | 非阻塞读取该 ID 最近回包，不释放槽 | 1 有回包，0 没有；返回 1 不表示成功完成 |
 | `DFQueue_LastError()` / `DFQueue_LastNotice()` | 最近操作的原因 / 通知码 | 失败日志一起记录 |
 | `DFQueue_Cancel()` | 尝试取消并发送零速，清理本地会话 | 无返回值；下一批重新 Begin，断线时不能确认停车 |
@@ -159,10 +175,11 @@ STM32 定时器只计时，Poll 约每 100ms 在主循环打印；Odom 不新鲜
 | 1..254 / 0 | 进度缩放值 | 未完成，不能直接当作百分数 |
 | 254 / 0x25 | 到位后微调中 | 未完成 |
 | 255 / 0 | 自然完成 | 成功 |
-| 255 / 0x27 | 微调时限到达、车端判在容差内 | 成功，保留 notice |
-| 255 / 0x26 | 微调超差 | 失败 |
+| 255 / 0x24 | 跟踪偏差过大，建议降低车速和加速度 | v6 失败，v7 起警告续行 |
+| 255 / 0x26 | 末端精度不足 | v6 失败，v7 起警告续行 |
+| 255 / 0x27 | v6/v7 微调到时合格，v8 起末端位置误差 ≥ 5 mm | v6/v7 成功，v8 起警告续行 |
 
-详细报文、队列满及其他通知见 [DFLink v6](docs/DFLink-v6.md)。Arduino 的无 ID 接口使用自己的两字节进度回包和 bool 完成语义，不能套用 v6 notice 判定。
+详细报文、队列满及其他通知见 [DF-Link 队列 v6–v8](docs/DFLink-v6.md)。Arduino 的无 ID 接口使用自己的两字节进度回包和 bool 完成语义。
 
 <a id="最小调用"></a>
 ## 7. 最小调用顺序
@@ -170,15 +187,28 @@ STM32 定时器只计时，Poll 约每 100ms 在主循环打印；Odom 不新鲜
 STM32 初始化串口、毫秒 tick 和运动会话后，在主循环执行：
 
 ```c
-u16 id;
-if (DFQueue_Begin()) {
-    id = DFQueue_Linear(0.10f, 0, 0.06f, 0, DF_ACCEL_MEDIUM);
-    if (!id || DFQueue_Wait(id, 10000) != DF_QUEUE_WAIT_DONE) {
-        printf("%s notice=0x%02X\r\n", DFQueue_LastError(), DFQueue_LastNotice());
-        DFQueue_Cancel();
+/* 仅在场地允许实际运动时调用。先提交两段，随后按 ID 等待各自结果。 */
+static int run_two_lines(void)
+{
+    u16 id[2];
+    u8 i, result;
+    if (!DFQueue_Begin()) return 0;
+    for (i = 0; i < 2; ++i) {
+        id[i] = DFQueue_Linear(0.10f, 0, 0.06f, 0, DF_ACCEL_MEDIUM);
+        if (!id[i]) goto failed;
     }
-} else {
-    printf("begin failed: %s\r\n", DFQueue_LastError());
+    for (i = 0; i < 2; ++i) {
+        result = DFQueue_Wait(id[i], 10000);
+        if (result == DF_QUEUE_WAIT_WARN) {
+            printf("task=%u warning=0x%02X\r\n", (unsigned)id[i], (unsigned)DFQueue_LastNotice());
+        } else if (result != DF_QUEUE_WAIT_DONE) {
+            goto failed;
+        }
+    }
+    return 1;  /* 已执行完，精度看各段警告。 */
+failed:
+    DFQueue_Cancel();
+    return 0;
 }
 ```
 
@@ -229,7 +259,7 @@ Yaw 在 ±π 回绕，不能只看第 4 段起终点 yaw 相同就判“转满�
 | 验收层次 | 正常标准 |
 |---|---|
 | 构建与启动 | 编译无错误、上传成功；日志 / 运行变量对应当前程序 |
-| 运动协议 | STM32 每个 ID 的 Wait=DONE；ROS 最终 success=true；Arduino 每次 waitDone=true；入队 ACK / goal accepted 不算完成 |
+| 运动协议 | STM32 每个 ID 收到 DONE 或 WARN，ROS 核对最终结果与逐段警告，Arduino 每次 waitDone=true。警告段须单独核对精度 |
 | Odom 遥测 | wire 和 ok 持续增长，格式正确，reject 不增长；航向、速度、位置来自有效 Odom；专业版另验收 roll/pitch、加速度和角速度 |
 | 接收稳定性 | STM32 dropped / overflows / errors 保持 0；Odom连续观察至少 60 秒，并多次复位检查 |
 | Odom 断更与恢复 | 断更 1 秒后不输出旧值；新有效帧到达后自动恢复；断更期间不能判遥测验收通过 |
@@ -244,7 +274,7 @@ Yaw 在 ±π 回绕，不能只看第 4 段起终点 yaw 相同就判“转满�
 | 输出 / 现象 | 含义与检查 |
 |---|---|
 | `[INIT] ... (report only)` | 状态和遥测计数仅报告；校准位不是客户端运动开关，需事先完成车辆校准 |
-| `[LAP] START/DONE n` | 当前圈号；只有四段全部成功才计入完成 |
+| `[LAP] START/DONE n` | 当前圈号；四段均已结束，需另外核对 WARNING |
 | `[DEMO] FAILED stage=begin/submit/wait` | 握手 / 提交 / 等待失败，看 reason 和 notice；程序尝试取消 / 零速后不继续发新任务 |
 | `[UART1] bytes=... dropped=... overflows=... errors=...` | 车端接收计数，后三项应为 0；检查线缆、供电、频率和 Poll 调度 |
 | `[RX] odom wire/ok/reject/len/ver` | wire 为校验通过外层帧，ok 为负载解析成功；wire 增但 ok 不增时看长度 / 版本；wire=0 表示未收到该类型有效帧 |

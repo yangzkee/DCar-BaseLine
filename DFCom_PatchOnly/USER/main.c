@@ -1,5 +1,5 @@
 /******************************************************************************
- * DCar STM32F103C8T6 客户端：DFLink 队列 v6。
+ * DCar STM32F103C8T6 客户端：DFLink 队列 v6+。
  *
  * 烧录后自动测试：上电等待及遥测观察后等待3秒，持续循环操场路线，无模式开关。
  * 每圈：倒行半圆 -> 后退 -> 倒行半圆 -> 后退同时旋转360度。
@@ -54,7 +54,7 @@ static void Demo_Delay(u32 ms)
 /* 诊断是观察窗口，不根据状态或任一遥测的有无决定是否发运动任务。 */
 static void Startup_Diagnose(void)
 {
-    printf("\r\n[DCar] STM32 client 0.4.1 / circular RX / Odom telemetry / queue v6\r\n");
+    printf("\r\n[DCar] STM32 client 0.4.1 / circular RX / Odom telemetry / queue v6+\r\n");
     printf("[INIT] car=USART1 460800; terminal=USART2 115200\r\n");
     printf("[INIT] queue units=m, rad, m/s, rad/s\r\n");
     Cmd_Subscribe_Odom(ODOM_MODE_CONTINUOUS, ODOM_FREQ_10HZ);
@@ -97,6 +97,7 @@ int main(void)
     while (1) {
         DFCom_Poll();
         stage = "begin";
+        /* 每圈先查能力与下一编号。入队后由小车自行换段，无需逐段再查号。 */
         if (!DFQueue_Begin()) goto failed;
         lap++;
         printf("[LAP] START %lu: 1=reverse arc; 2=reverse line; 3=reverse arc; 4=reverse line+yaw\r\n",
@@ -124,9 +125,11 @@ int main(void)
             /* 每次Wait的上限，不是整圈的总截止时间；0不表示无限等。 */
             result = DFQueue_Wait(ids[i], DEMO_WAIT_MS);
             if (result == DF_QUEUE_WAIT_WARN) {
-                printf("[QUEUE] lap=%lu segment=%u/4 task=%u WARNING notice=0x%02X; retired, continuing\r\n",
+                u8 notice = DFQueue_LastNotice();
+                printf("[QUEUE] lap=%lu segment=%u/4 task=%u WARNING notice=0x%02X (%s), continuing\r\n",
                        (unsigned long)lap, (unsigned)(i+1), (unsigned)ids[i],
-                       (unsigned)DFQueue_LastNotice());
+                       (unsigned)notice, notice == 0x24 ? "tracking error, reduce speed and acceleration" :
+                       notice == 0x27 ? "position error >= 5 mm" : "final tolerance exceeded");
                 continue;
             }
             if (result != DF_QUEUE_WAIT_DONE) goto failed;

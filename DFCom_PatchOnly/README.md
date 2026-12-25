@@ -6,9 +6,11 @@
 
 这里提供与 [完整工程](../DFCom_Example/README.md) 相同的通信核心，**不是独立可编译工程**。
 本目录不提供含缺失依赖的Keil工程文件。`USER/main.c`是集成示例；需要由你的工程提供启动文件、STM32标准库、时钟和系统辅助代码。
-当前运动示例使用队列v6，所有 `DFQueue_*` 参数固定为米、弧度、m/s、rad/s。
+当前运动示例使用队列 v6 及以上，所有 `DFQueue_*` 参数固定为米、弧度、m/s、rad/s。
 
 统一订阅 Odom，车端按 DCar 型号自动提供相应数据，用户无需选择 Odom 模式。专业版（Pro）提供全量 Odom；非专业版提供普通 Odom，包含航向、车体系/固定里程计系速度、位置和时间戳。普通 Odom 的 roll/pitch、三轴加速度、三轴角速度为零占位，不代表真实 IMU 测量。专业版还提供 roll/pitch、三轴加速度和三轴角速度；两类数据逐项对照见[Odom数据说明](../README.md#odom-data)。
+
+**队列收发速查**　[查号、添加任务、追踪结果与版本差异](../docs/DFLink-v6.md)。每批先调用一次 `DFQueue_Begin()`，连续提交各段，再按 ID 调用 `DFQueue_Wait()`。注意 v8 的 `FF 27` 表示末端位置误差 ≥ 5 mm，v6/v7 仍表示合格。
 
 ## 目录
 
@@ -29,7 +31,7 @@
 6. 若保留printf，配置USART2、MicroLIB及非阻塞重定向（含USART2 TXE中断），在主循环定期调用 DFCom_Poll()，队列等待内部已调用；若移除打印，仍须保留队列需要的毫秒tick。
 
 USART1车端口460800，PA9 TX → 车RX、PA10 RX ← 车TX、GND共地。
-USART2调试口115200，PA2 TX → USB-TTL RX。车端须支持队列v6、完成激活/校准。
+USART2调试口115200，PA2 TX → USB-TTL RX。车端须支持队列 v6 及以上、完成激活/校准。
 
 <a id="section-2"></a>
 ## 初始化与业务入口
@@ -37,13 +39,17 @@ USART2调试口115200，PA2 TX → USB-TTL RX。车端须支持队列v6、完成
 `USER/main.c` 中各条运动调用直接填写独立数值，行尾有逐项参数注释；单独调整该行的速度、位移、角度或16～20档位即可，单位固定SI。
 
 按 `USER/main.c` 的次序：初始化 → 隔离运动回包 → 发零速 → 等待1000ms → 再发零速 → 独立订阅并查询状态 → 固定观察500ms → 等50ms → 开始接收业务回包 → 等3000ms → 成功 `DFQueue_Begin` → 发动作 → 按ID等待。
-集成后固定观察状态/遥测并持续循环操场四段，无运动开关或模式选择；每圈成功后立即开始下一圈。所有运动调用都在main内。固定订阅 Odom，缺失或过期时报告缺失；逐段与整圈验收见[根README](../README.md#stm32测试)。
+集成后固定观察状态/遥测并持续循环操场四段，无运动开关或模式选择；四段均收到 DONE 或 WARNING 后立即开始下一圈。所有运动调用都在main内。固定订阅 Odom，缺失或过期时报告缺失；逐段与整圈验收见[根README](../README.md#stm32测试)。
 
 ```c
 u16 id;
+u8 result;
 if (DFQueue_Begin()) {
     id = DFQueue_Linear(0.10f, 0, 0.06f, 0, DF_ACCEL_MEDIUM);
-    if (!id || DFQueue_Wait(id, 10000) != DF_QUEUE_WAIT_DONE) {
+    result = id ? DFQueue_Wait(id, 10000) : DF_QUEUE_WAIT_FAULT;
+    if (result == DF_QUEUE_WAIT_WARN) {
+        printf("task=%u warning=0x%02X\r\n", (unsigned)id, (unsigned)DFQueue_LastNotice());
+    } else if (result != DF_QUEUE_WAIT_DONE) {
         printf("%s notice=0x%02X\r\n", DFQueue_LastError(), DFQueue_LastNotice());
         DFQueue_Cancel();
     }
@@ -52,17 +58,17 @@ if (DFQueue_Begin()) {
 }
 ```
 
-先排队再Wait最多跟踪8条；成功Wait释放槽。`Wait`时限必须大于0，从调用时开始计时。
+先排队再Wait最多跟踪8条；Wait 返回 DONE 或 WARN 都会释放该槽。`Wait`时限必须大于0，从调用时开始计时。
 取消后下一批须重新Begin。串口断开时，取消/停车指令不能保证到达。
 无任务ID运动接口与队列接口不能混发；`g_dfcom_unit_mode`不影响队列。
 
 公共文件在两份STM32目录中保持一致，由 `python3 tests/run_checks.py` 检查。
-API与状态字段见 [DFCom.h](HARDWARE/DFCom.h)，详细单位和报文见 [DFLink队列v6](../docs/DFLink-v6.md)。
+API与状态字段见 [DFCom.h](HARDWARE/DFCom.h)，详细单位和报文见 [DF-Link 队列 v6–v8](../docs/DFLink-v6.md)。
 
 ## 调度与独立诊断
 
 上电1000ms、订阅间隔20ms、观察500ms、会话前50ms和运动前3000ms均保留，等待期间也服务Poll。
-观察窗口固定结束，Odom / 状态缺失不阻止运动；队列握手、ACK、DONE及任务时限必须通过。
+观察窗口固定结束，Odom / 状态缺失不阻止运动；队列握手、ACK、各段终态及任务时限必须通过。
 日志总开关不影响接收，USART2日志需非阻塞发送，移植时避免在接收/计时中断printf。
 只保存和统计 Odom，未收到首帧或超过1秒未更新则报告缺失；收到有效新帧后恢复。
 驱动调度、全部计数与日志说明见[完整工程](../DFCom_Example/README.md#收帧日志与独立功能)，逐段及Odom验收见[根README](../README.md#验收标准)。

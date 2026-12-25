@@ -1,5 +1,5 @@
 /* DCar STM32客户端公共接口。
- * 当前运动示例在 USER/main.c，使用下方 DFQueue_* 队列v6 API，固定SI单位。
+ * 当前运动示例在 USER/main.c，使用下方 DFQueue_* 队列v6+ API，固定SI单位。
  * Cmd_Move_* / WaitMoveDone 是无任务ID的独立接口，不能混入活动队列。
  * Tx负责发送和队列状态，Rx负责流式解析，Print负责TIM2 tick及遥测打印；三者需一起链接。
  */
@@ -283,23 +283,25 @@ void Odom_Print(void);              /* 统一Odom；按新鲜度打印，普通�
 void Odom_PrintTimer_Init(void);    /* 启动1ms计时，打印由Poll调度 */
 
 
-/* ---- 当前运动接口：DFLink队列v6；只允许在主循环调用 ----
- * Begin: 能力>=6、设备队列空闲后同步下一ID；失败返回0，不降级。
+/* ---- 当前运动接口：DFLink队列v6+；只允许在主循环调用 ----
+ * Begin: 02/85 00 查能力，版本>=6后用 02/85 07 查下一ID及空位，要求队列全空。
+ * 每批只需握手一次。后续任务ID按确认顺序自增，65535 后回到 1。
  * Linear/Rotate/Arc: 等入队确认后返回任务ID；0表示失败，不是“完成”。
  * 参数固定SI：m、rad、m/s、rad/s，不受 g_dfcom_unit_mode 影响。
  * Linear的x/y是相对该段起点的位移；yaw非零表示平移同时旋转。
  * Rotate的omega必须为正，转向由yaw正负决定；帧不含加速度档。
  * Arc的radius必须为正，speed可为负表示倒行；转角为相对增量。
- * Status: 有该ID回包时返回1，并写出process/notice；不消费结果。
- * Wait: timeout_ms必须>0，从本次调用计时；成功消费结果并释放本地槽。
+ * Status: 只读本地回包，有该ID时返回1并写出process/notice，不消费结果。
+ * Wait: timeout_ms必须>0，从本次调用计时；等待期间每500ms用 02/85 05 + ID 查结果。
+ * DONE 和 WARN 均释放该ID，后续任务继续。用 LastNotice 区分警告原因。
  * 超时/设备失败尝试取消并发零速，断线时不能确认停车。未知ID/零时限返回2。
  * 最多8个本地任务槽（车端容量16）；连续入队后按ID Wait，不能与无ID运动混发。
  */
 #define DF_QUEUE_MAX_TASKS    8
-#define DF_QUEUE_WAIT_DONE    1  /* process=255且notice=0或0x27 */
+#define DF_QUEUE_WAIT_DONE    1  /* 终态0x00；v6/v7的0x27也合格 */
 #define DF_QUEUE_WAIT_TIMEOUT 2  /* 超时、未知ID或零时限 */
-#define DF_QUEUE_WAIT_WARN    4  /* v7+: terminal 0x24/0x26, continue with warning */
 #define DF_QUEUE_WAIT_FAULT   3  /* 车端故障；LastNotice保留原因码 */
+#define DF_QUEUE_WAIT_WARN    4  /* v7+ 0x24/0x26；v8+ 0x27 表示末端位置误差>=5mm */
 #define DF_ACCEL_VERY_LOW    16
 #define DF_ACCEL_LOW         17
 #define DF_ACCEL_MEDIUM      18

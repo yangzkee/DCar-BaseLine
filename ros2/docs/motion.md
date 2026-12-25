@@ -1,6 +1,6 @@
 # 当前运动接口与轨迹格式
 
-默认 `motion_protocol: queue`，运动能力为DFLink队列v6。先阅读 [ROS快速开始](../README.md)。
+默认 `motion_protocol: queue`，要求 DFLink 队列能力 v6 及以上。先阅读 [ROS快速开始](../README.md)。
 所有输入使用m、rad、m/s、rad/s；位移与转角相对每段起点，正X前、正Y左、正yaw逆时针。
 
 ## 持续操场测试
@@ -54,17 +54,41 @@ segments:
 完整路线在 [正方形](../dcaron_bridge/examples/square.yaml) 和 [操场](../dcaron_bridge/examples/stadium.yaml)。
 这不是Nav2路径跟踪器，也不保证段间恒速；车端负责闭环、加减速、曲率限制和末端微调。
 
+## 队列收发
+
+默认模式下，[QueueClient](../dcaron_bridge/dcaron_bridge/queue.py) 为每批运动查询一次起始编号。下面用十六进制列出 A、B 及数据区，省略外层地址、长度与校验。完整帧见[队列协议](../../docs/DFLink-v6.md)。
+
+| 上位机发送 | 小车回传 | 客户端动作 |
+|---|---|---|
+| `02 85` + `00` | `6F 85` + `10 21 08 00` | 队列容量 16，能力版本 v8 |
+| `02 85` + `07` | `6F 85` + `10 28 2A 00` | 16 个槽全空，下一任务 ID 为 42（低字节在前） |
+| `02 64` + 直线参数 + `2A 00` | `6F 85` + `00 10 2A 00` | 42 已入队，可继续发 43 |
+| `02 85` + `05 2A 00` | `6F 85` + 进度、通知、`2A 00` | 查 42 的进度或历史结果 |
+| `02 85` + `04` | `6F 85` + `FF 12 00 00` | 整批取消，另发零速并确认停稳 |
+
+运动分别用 `02 63` 旋转、`02 64` 直线或平移并转向、`02 66` 圆弧。车辆自行换段，`07` 只查下一可用编号。默认最多跟踪 8 条在途任务，`--sequential` 才逐条等终态。入队确认丢失时按原 ID 重发原帧，已入队后只查结果。
+
 ## 结果与异常
 
-`process=0/notice=0x10`仅入队；`254/0x25`仍微调；`255/0`或`255/0x27`才成功。
-队列版本≥7时，`255/0x24`、`255/0x26`为警告退段，继续后续任务并保留警告；版本6仍按失败处理。队列结果 success 表示流程结束，是否有精度警告须查看 notice/message。其他错误notice保留原值；本地主机取消/超时/失败使用notice=254，并在message说明原因。
-同一task ID重复完成不会重复计数。ACK丢失重发原ID原字节；完成丢失查原ID结果，不创建新动作。
+每条 `6F 85` 简单队列回包的数据为 `process notice ID低 ID高`。ID 为 0 的整体通知不能结算某一段。重复终态只计一次。
 
-队列开始时要求设备支持v6且队列为空。目标参数、串口连接或占用检查不通过会拒绝；两个Action不会并发执行。
+| process 和 notice | v6 | v7 | v8 |
+|---|---|---|---|
+| `FE 25` | 微调中 | 微调中 | 微调中 |
+| `FF 00` | 正常完成 | 正常完成 | 正常完成 |
+| `FF 24` | 中断 | 警告并续行 | 跟踪偏差过大，建议降低速度和加速度，续行 |
+| `FF 26` | 中断 | 警告并续行 | 位置误差大于 3 mm 且小于 5 mm，或位置误差小于 5 mm 且角差大于 2°，警告并续行 |
+| `FF 27` | 合格完成 | 合格完成 | 位置误差 ≥5 mm，警告并续行 |
+
+队列 Action 的 `success` 表示流程完成。逐段查看反馈的任务 ID 和 `notice`，最终结果保留最后一次警告。主机侧取消或超时通常使用 `notice=254` 并在 `message` 说明原因。
+
+开始前要求队列为空。目标参数、串口连接或占用检查不通过会拒绝，两个 Action 不会并发执行。
 取消、超时或故障尝试取消并发零速；断线不能保证停车，重连不自动重放。
 关闭发送目标的终端不等于取消车端已接受目标。
 
 ## 专用接口和诊断工具
+
+以下十字标说明只适用于旧版 FIRST/NEXT 固件。新版 Map 位姿接口不能套用，队列能力查询也不确认十字标版本。
 
 十字标通过 `/motion` 的128 CROSS_RECORD和129 CROSS_LOCALIZE调用，不支持Trajectory。
 mode=0 FIRST、1 NEXT；CROSS_LOCALIZE/NEXT须绑定next_command=100或101，并填写位移字段。
@@ -74,6 +98,6 @@ mode=0 FIRST、1 NEXT；CROSS_LOCALIZE/NEXT须绑定next_command=100或101，并
 `motion_sequence`是逐个调用 `/motion` 的辅助客户端，输入为YAML列表而不是Trajectory的字典格式。
 [小角度示例](../dcaron_bridge/examples/rotation_probe.yaml)适用它；默认按queue校验，只有显式 `--protocol legacy` 才用无ID校验，并须匹配节点配置。
 
-`tools/probe_rotation.py`直接占用串口，`tools/probe_ros_rotation.py`自带桥接节点，两者当前都使用队列v6。
+`tools/probe_rotation.py` 直接占用串口，日志记录队列版本、终态和警告。出现精度警告时退出码为 1。`tools/probe_ros_rotation.py` 自带桥接节点，按 Action 成败退出，精度见结果中的 notice 和 message。
 不填 `--degrees` 只读遥测；需要运动时限制在±30°内，均须 `--log 文件.jsonl`。
 不能和另一个串口桥接/调试进程同时运行。它们是诊断入口，不构成实车精度认证。
