@@ -1203,12 +1203,12 @@ uint8_t DFBdb_Pass(const float pose[4],uint8_t wall,uint16_t span,uint16_t width
     uint8_t arm[22], pass[21], probe[5]={1,3,0,0,0};
     uint32_t start, last;
     uint8_t queue_done=0;
-    float distance;
+    float distance_sq;
     if (!limit || bdb_cmd || wall>1 || span<2500 || span>8000 || width<100 || width>700 ||
         !bdb_encode(arm,pose,4) || !bdb_encode(pass+1,line,5)) return 0;
-    distance=sqrtf(line[0]*line[0]+line[1]*line[1]);
-    if (distance>100 || line[2]<.0001f || line[2]>2 || line[3]<0 ||
-        line[4]-line[3]<.15f || line[4]-line[3]>1.8f || line[4]>distance) return 0;
+    distance_sq=line[0]*line[0]+line[1]*line[1];
+    if (distance_sq>10000.f || line[2]<.0001f || line[2]>2 || line[3]<0 ||
+        line[4]-line[3]<.15f || line[4]-line[3]>1.8f || line[4]*line[4]>distance_sq) return 0;
     if (!DFQueue_Begin()) return 0;
     q_enabled=0; /* no normal appends during or after the pass */
     bdb_reset(0x84);

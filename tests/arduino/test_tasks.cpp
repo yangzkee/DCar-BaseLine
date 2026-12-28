@@ -98,6 +98,8 @@ int main() {
     assert(DFBdb_Localize(pose,200) && df_bdb.width==200);
     assert(DFBdb_Calibrate(1234,200) && df_bdb.state==3 && df_bdb.yaw_warning);
     assert(!DFBdb_Pass(pose,0,20,200,line,200) && !port.probe);
+    float outside[5]={.3f,.4f,.2f,.1f,.51f};
+    assert(!DFBdb_Pass(pose,0,3800,200,outside,200) && !port.probe);
     port.features=2;
     assert(!DFBdb_Pass(pose,0,3800,200,line,200) && !port.armed && !port.passes);
     port.features=6;
