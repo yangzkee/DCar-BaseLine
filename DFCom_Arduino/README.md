@@ -4,7 +4,11 @@
 
 淘宝搜索 **DCar**，认准 **“点浮科技”** 购买。
 
-目标ATmega328P。使用无任务ID的逐条运动接口，未实现队列v6；接收数据使用SI，与STM32 / ROS方向一致。
+## 连续运动推荐用 DcarON_Queue
+
+目标为 ATmega328P。将 `DFCom` 放入 Arduino libraries，打开[队列示例](DFCom/examples/DcarON_Queue/DcarON_Queue.ino)，或直接打开[队列单文件版](SingleFile/DcarON_Queue_AllInOne/DcarON_Queue_AllInOne.ino)。串口接线见下文。上电初始化两次发零速，默认不开跑。确认场地后将 `RUN_ONE_LAP` 改为 1，重新编译。上电 3 秒预备后倒行半圆、后退、倒行半圆、后退，每次复位跑一圈。
+
+队列函数使用全局 `DFCom` 和固定 SI 单位。`DFQueue_Begin()` 后按序提交，收到 ACK 即可继续提交。随后按 ID 调用 `DFQueue_Wait`。检查 `lapResult` 和 `lastWarning`。不在控制口打印日志。所有任务接口见 [DFTasks.h](DFCom/src/DFTasks.h) 和 [BDB 与里程计](../docs/Tasks-BDB.md)。以下 Stadium 为旧式单段示例，请勿拿它测试连续队列。
 
 统一订阅 Odom，车端按 DCar 型号自动提供相应数据，用户无需选择 Odom 模式。专业版（Pro）提供全量 Odom；非专业版提供普通 Odom，包含航向、车体系/固定里程计系速度、位置和时间戳。普通 Odom 的 roll/pitch、三轴加速度、三轴角速度为零占位，不代表真实 IMU 测量。专业版还提供 roll/pitch、三轴加速度和三轴角速度；两类数据逐项对照见[Odom数据说明](../README.md#odom-data)。
 
@@ -17,6 +21,8 @@
 - [验收与检查](#验收与检查)
 
 ## 下载与运行
+
+以下仅适用于旧 DcarON_Stadium。
 
 二选一，实际通信实现、API和操场动作相同：
 

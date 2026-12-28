@@ -1,7 +1,7 @@
 /******************************************************************************
  * DFCom.h  ——  Arduino (ATmega328P) 版 DcarON 小车通信库
  * ----------------------------------------------------------------------------
- * Arduino Uno/Nano无任务ID逐条运动接口；未实现STM32/ROS的队列v6。
+ * Arduino Uno/Nano 逐条接口 + SI 任务队列和 BDB。
  * 官网: https://differ-tech.pages.dev/
  *
  *  ╔══════════════════════════════════════════════════════════════════════╗
@@ -28,6 +28,7 @@
 #define DFCOM_H
 
 #include <Arduino.h>
+#include "DFTasks.h"
 
 /* ---- ODOM 订阅 ---- */
 #define DFCOM_MODE_CONTINUOUS 0x01   /* 持续推送 (最常用) */
@@ -85,6 +86,7 @@ struct DFStreamDiag {
 };
 
 class DFCom_t {
+    friend struct DFTaskTransport;
 public:
     /* ---- 初始化（内部会先停车并隔离旧运动回传） ---- */
     void begin(long baud = 115200, HardwareSerial &port = Serial);

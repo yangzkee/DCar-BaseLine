@@ -2,8 +2,8 @@
  * DCar STM32F103C8T6 客户端：DFLink 队列 v6+。
  *
  * 烧录后自动测试：上电等待及遥测观察后等待3秒，持续循环操场路线，无模式开关。
- * 每圈：倒行半圆 -> 后退 -> 倒行半圆 -> 后退同时旋转360度。
- * 需要全向/麦克纳姆底盘。正常完成立即开始下一圈，失败停止，不把失败当通过。
+ * 每圈：倒行半圆 -> 后退 -> 倒行半圆 -> 后退。
+ * 使用支持圆弧的差速或全向底盘。正常完成立即开始下一圈，失败停止，不把失败当通过。
  * 只订阅Odom，车端按型号提供普通/全量字段，应用无需切换Odom模式。
  * Pro含完整姿态/IMU；普通款仅yaw/速度/位置/时间有效，增强字段零占位。
  * 遥测/状态诊断仅报告，不作为运动启动条件。
@@ -100,7 +100,7 @@ int main(void)
         /* 每圈先查能力与下一编号。入队后由小车自行换段，无需逐段再查号。 */
         if (!DFQueue_Begin()) goto failed;
         lap++;
-        printf("[LAP] START %lu: 1=reverse arc; 2=reverse line; 3=reverse arc; 4=reverse line+yaw\r\n",
+        printf("[LAP] START %lu: 1=reverse arc; 2=reverse line; 3=reverse arc; 4=reverse line\r\n",
                (unsigned long)lap);
         stage = "submit";
         /* 四条任务按顺序连续入队；运动调用直接放在main内，便于修改和验收。
@@ -115,7 +115,7 @@ int main(void)
         if (!ids[1]) goto failed;
         ids[2] = DFQueue_Arc(0.30f, 3.14159265f, -0.15f, 18); /* radius=0.30米须>0，越大弧越宽；yaw=3.14159265弧度约+180°，正逆时针/负顺时针，绝对值控制转角；speed=-0.15米/秒须非0，负倒行/正前行，绝对值控制快慢；grade=18中档，可填16/17/18/19/20，越高加减速越强；本行参数可独立于第一段调整。 */
         if (!ids[2]) goto failed;
-        ids[3] = DFQueue_Linear(-0.60f, 0.0f, 0.15f, 6.28318531f, 18); /* x=-0.60米后退，正前/负后；y=0米不侧移，正左/负右，位移绝对值越大走得越远；speed=0.15米/秒须>0，越大越快；yaw=6.28318531弧度约+360°，边平移边逆时针转一圈，负值顺时针、0不转；grade=18中档，可填16/17/18/19/20，越高加减速越强。 */
+        ids[3] = DFQueue_Linear(-0.60f, 0.0f, 0.15f, 0.0f, 18); /* 后退60 cm，保持与倒行圆弧同向。 */
         if (!ids[3]) goto failed;
 
         stage = "wait";

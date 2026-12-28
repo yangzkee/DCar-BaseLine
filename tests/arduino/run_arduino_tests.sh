@@ -38,3 +38,9 @@ for kind in library single; do
         "$repo_dir/tests/arduino/test_stadium.cpp" $source -o "$build_dir/stadium"
     "$build_dir/stadium"
 done
+
+c++ -std=c++11 -Wall -Wextra -Werror $sanitizer_flags \
+    -I"$repo_dir/tests/arduino/stubs" -I"$repo_dir/DFCom_Arduino/DFCom/src" \
+    "$repo_dir/tests/arduino/test_tasks.cpp" "$repo_dir/DFCom_Arduino/DFCom/src/DFCom.cpp" \
+    -o "$build_dir/test_tasks"
+"$build_dir/test_tasks"

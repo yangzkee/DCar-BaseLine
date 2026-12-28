@@ -53,12 +53,7 @@ def static_checks():
               'HARDWARE/DFCom_Print.c', 'SYSTEM/usart/usart.c', 'SYSTEM/usart/usart.h', 'USER/main.c']
     for relative in shared:
         assert (ROOT/'DFCom_Example'/relative).read_bytes() == (ROOT/'DFCom_PatchOnly'/relative).read_bytes(), relative
-    arduino = ROOT/'DFCom_Arduino'
-    header = (arduino/'DFCom/src/DFCom.h').read_text()
-    impl = (arduino/'DFCom/src/DFCom.cpp').read_text().replace('#include "DFCom.h"', '')
-    sketch = (arduino/'DFCom/examples/DcarON_Stadium/DcarON_Stadium.ino').read_text().replace('#include <DFCom.h>', '')
-    expected = '/* 独立单文件操场例程；无需安装DFCom库。 */\n' + header + '\n' + impl + '\n' + sketch
-    assert (arduino/'SingleFile/DcarON_Stadium_AllInOne/DcarON_Stadium_AllInOne.ino').read_text() == expected, 'Arduino single-file mirror'
+    subprocess.run([sys.executable, str(ROOT/'tests/sync_clients.py'), '--check'], check=True)
     for variant in ('DFCom_Example',):
         project = ROOT/variant/'USER/Template.uvprojx'
         tree = ET.parse(project)
@@ -69,6 +64,9 @@ def static_checks():
                 assert source.is_file(), f'Missing Keil source: {source}'
         assert not any('beta_examples' in element.text or 'nuedc' in element.text
                        for element in tree.findall('.//FileName')), 'Superseded route still in project'
+    ET.parse(ROOT/'ros1/dcaron_ros1/package.xml')
+    for path in (ROOT/'ros1').rglob('*.py'):
+        ast.parse(path.read_text(encoding='utf-8'), filename=str(path), feature_version=(3, 8))
     for path in (ROOT/'ros2').rglob('*.py'):
         if not any(part.startswith('.') for part in path.relative_to(ROOT).parts):
             ast.parse(path.read_text(encoding='utf-8'), filename=str(path))

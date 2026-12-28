@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.0.2)
+project(dcaron_ros1)
+find_package(catkin REQUIRED COMPONENTS rospy geometry_msgs nav_msgs std_msgs)
+catkin_python_setup()
+catkin_package()
+catkin_install_python(PROGRAMS scripts/dcar_tasks DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION})

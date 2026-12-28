@@ -3,6 +3,7 @@
 Reference: docs/DFLink-v6.md (common framing, velocity and telemetry).
 """
 
+from __future__ import annotations
 from dataclasses import dataclass
 import math
 import struct

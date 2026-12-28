@@ -1,0 +1,14 @@
+<?xml version="1.0"?>
+<package format="2">
+  <name>dcaron_ros1</name>
+  <version>1.1.0</version>
+  <description>DCar motion, BDB and odometry for ROS 1 Noetic.</description>
+  <maintainer email="220290149+yangzkee@users.noreply.github.com">yangzkee</maintainer>
+  <license>Proprietary</license>
+  <buildtool_depend>catkin</buildtool_depend>
+  <depend>rospy</depend>
+  <depend>geometry_msgs</depend>
+  <depend>nav_msgs</depend>
+  <depend>std_msgs</depend>
+  <exec_depend>python3-serial</exec_depend>
+</package>

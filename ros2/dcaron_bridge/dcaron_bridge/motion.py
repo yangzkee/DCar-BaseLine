@@ -1,4 +1,5 @@
 """Shared motion values plus untagged/cross-marker encoders. Queue v6 encoding lives in queue.py."""
+from __future__ import annotations
 from dataclasses import dataclass
 import math
 import struct

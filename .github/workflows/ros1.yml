@@ -1,0 +1,26 @@
+name: ROS 1 Noetic
+on:
+  push:
+    paths: ['ros1/**', '.github/workflows/ros1.yml']
+  pull_request:
+    paths: ['ros1/**', '.github/workflows/ros1.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  catkin:
+    runs-on: ubuntu-latest
+    container: ros:noetic-ros-base-focal
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build catkin package and replay task protocol
+        shell: bash
+        run: |
+          source /opt/ros/noetic/setup.bash
+          mkdir -p /tmp/dcar_ws/src
+          cp -r ros1/dcaron_ros1 /tmp/dcar_ws/src/
+          catkin_make -C /tmp/dcar_ws
+          source /tmp/dcar_ws/devel/setup.bash
+          python3 -c 'import rospy, nav_msgs.msg, geometry_msgs.msg, dcaron_ros1.task_node'
+          sed 's/from dcaron_bridge\./from dcaron_ros1./g' ros2/dcaron_bridge/test/test_tasks.py >/tmp/test_tasks.py
+          python3 -m unittest discover -s /tmp -p test_tasks.py -v

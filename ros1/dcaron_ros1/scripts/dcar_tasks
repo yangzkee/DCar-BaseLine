@@ -1,0 +1,5 @@
+#!/usr/bin/env python3
+from dcaron_ros1.task_node import main_ros1
+
+if __name__ == '__main__':
+    main_ros1()

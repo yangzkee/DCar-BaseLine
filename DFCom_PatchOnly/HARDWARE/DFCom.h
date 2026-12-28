@@ -297,27 +297,6 @@ void Odom_PrintTimer_Init(void);    /* 启动1ms计时，打印由Poll调度 */
  * 超时/设备失败尝试取消并发零速，断线时不能确认停车。未知ID/零时限返回2。
  * 最多8个本地任务槽（车端容量16）；连续入队后按ID Wait，不能与无ID运动混发。
  */
-#define DF_QUEUE_MAX_TASKS    8
-#define DF_QUEUE_WAIT_DONE    1  /* 终态0x00；v6/v7的0x27也合格 */
-#define DF_QUEUE_WAIT_TIMEOUT 2  /* 超时、未知ID或零时限 */
-#define DF_QUEUE_WAIT_FAULT   3  /* 车端故障；LastNotice保留原因码 */
-#define DF_QUEUE_WAIT_WARN    4  /* v7+ 0x24/0x26；v8+ 0x27 表示末端位置误差>=5mm */
-#define DF_ACCEL_VERY_LOW    16
-#define DF_ACCEL_LOW         17
-#define DF_ACCEL_MEDIUM      18
-#define DF_ACCEL_HIGH        19
-#define DF_ACCEL_VERY_HIGH   20
-u8 DFQueue_Begin(void);
-u16 DFQueue_Linear(float x_m, float y_m, float speed_mps, float yaw_rad, u8 grade);
-u16 DFQueue_Rotate(float yaw_rad, float omega_rad_s);
-u16 DFQueue_Arc(float radius_m, float yaw_rad, float signed_speed_mps, u8 grade);
-u8 DFQueue_Wait(u16 id, u32 timeout_ms);
-u8 DFQueue_Status(u16 id, u8 *process, u8 *notice);
-void DFQueue_Cancel(void);
-/* 主循环中的最近一次操作结果；取消保留错误，便于打印。 */
-const char *DFQueue_LastError(void);
-u8 DFQueue_LastNotice(void);
-/* 仅由已校验地址、长度和校验和的接收分发器调用。 */
-void DFQueue_Receive(const u8 *payload, u8 len);
+#include "DFTasks.h"
 
 #endif /* __DFCOM_H */

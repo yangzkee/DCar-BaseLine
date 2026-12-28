@@ -386,6 +386,7 @@ static void dispatch_frame(const u8 *frame)
     u8 b = frame[4];
     u8 length = frame[5];
     const u8 *payload = frame + 6;
+    DFBdb_Receive(a,b,payload,length);
     if (a == 0x6C) {
         if (b == 0x80) {
             g_dfcom_rx_diag.odom_wire++;

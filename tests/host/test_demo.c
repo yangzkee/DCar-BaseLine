@@ -45,7 +45,7 @@ static u16 task(void) {
 }
 u16 DFQueue_Linear(float x,float y,float speed,float yaw,u8 grade) {
     assert(grade==DF_ACCEL_MEDIUM && y==0 && x==-.60f && speed==.15f);
-    assert((submitted%4==1 && yaw==0) || (submitted%4==3 && yaw>6.28f));
+    assert(submitted%2==1 && yaw==0);
     return task();
 }
 u16 DFQueue_Rotate(float yaw,float omega) {

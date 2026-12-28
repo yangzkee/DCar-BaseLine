@@ -1,6 +1,6 @@
 /******************************************************************************
  * DFCom.cpp  ——  Arduino 版 DcarON 通信库实现
- * 无任务ID的逐条DFLink接口；SI遥测和REP-103方向与其他平台一致，不支持队列v6。
+ * 无任务ID的逐条DFLink接口；SI遥测和REP-103方向与其他平台一致，另有 DFQueue_* 队列接口。
  ******************************************************************************/
 #include "DFCom.h"
 #include <string.h>
@@ -379,6 +379,10 @@ void DFCom_t::_feed(uint8_t b)
 
 void DFCom_t::_dispatch(uint8_t A, uint8_t B, const uint8_t *p, uint8_t len)
 {
+    if (this == &DFCom) {
+        if (A == 0x6F && B == 0x85) DFQueue_Receive(p, len);
+        DFBdb_Receive(A,B,p,len);
+    }
     if (A == 0x6C && B == 0x80) {
         DFStreamDiag &diag = odomDiag;
         diag.wire++; diag.len = len; diag.version = len ? p[0] : 0;
@@ -459,3 +463,18 @@ uint8_t DFCom_t::progress(uint8_t cmdCode)
     }
     return 0;
 }
+
+// One serial owner. The portable API is bound to the global DFCom only.
+struct DFTaskTransport {
+    static uint8_t write(uint8_t a, uint8_t b, const uint8_t *p, uint8_t n) {
+        return DFCom._ser && DFCom._frame(a,b,p,n);
+    }
+};
+static uint8_t tasks_write(uint8_t a, uint8_t b, const uint8_t *p, uint8_t n) {
+    return DFTaskTransport::write(a,b,p,n);
+}
+static uint32_t tasks_now() { return millis(); }
+static void tasks_poll() { DFCom.update(); delay(1); }
+// Do not spend the Uno's SRAM on long diagnostic strings. Use LastNotice().
+#define TASK_ERROR(text) "see result and notice"
+#include "DFTasks.inc"

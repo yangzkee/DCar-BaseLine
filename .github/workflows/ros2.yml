@@ -30,6 +30,7 @@ jobs:
           python -m unittest discover -s test -p test_motion.py -v
           python -m unittest discover -s test -p test_queue.py -v
           python -m unittest discover -s test -p test_trajectory.py -v
+          python -m unittest discover -s test -p test_tasks.py -v
 
   ros-runtime:
     runs-on: ubuntu-latest

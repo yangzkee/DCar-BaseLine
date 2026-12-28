@@ -12,6 +12,8 @@
 
 **队列收发速查**　[查号、添加任务、追踪结果与版本差异](../docs/DFLink-v6.md)。每批先调用一次 `DFQueue_Begin()`，连续提交各段，再按 ID 调用 `DFQueue_Wait()`。注意 v8 的 `FF 27` 表示末端位置误差 ≥ 5 mm，v6/v7 仍表示合格。
 
+[BDB 任务与 MapOdom](../docs/Tasks-BDB.md) · [共享 C 接口](HARDWARE/DFTasks.h)
+
 ## 目录
 
 - [必须接入的部分](#section-1)
@@ -23,7 +25,7 @@
 <a id="section-1"></a>
 ## 必须接入的部分
 
-1. 将 `HARDWARE/DFCom.h`、`DFCom_Tx.c`、`DFCom_Rx.c`、`DFCom_Print.c` 加入工程。
+1. 将 `HARDWARE/DFCom.h`、`DFCom_Tx.c`、`DFCom_Rx.c`、`DFCom_Print.c` 加入工程。将 `DFTasks.h` 和 `DFTasks.inc` 一并复制到 HARDWARE。后者由 Tx 文件包含，无需单独编译。
 2. 接入 `SYSTEM/usart/usart.c/.h`，或提供等效的双向串口。`USART1_Send_By_DMA` 返回0成功、非0失败；成功时须在返回前复制发送字节，不能保留调用者栈指针。
 3. USART1使用1024字节循环DMA；接入DMA1_Channel5完成中断与USART1错误中断。主循环至少每5ms调用 DFCom_Poll()，其中USART1_ReceivePoll消费DMA并调用解析器。不要在IDLE中断停DMA后解析，也不要主循环与ISR重复喂同一字节；若用自有串口驱动，提供等效USART1_ReceivePoll入口和接收计数。保留地址/帧尾/校验和验证。
 4. 启用TIM2的1ms中断并维护 `g_local_tick_ms`，或用自己的单调毫秒tick替代。若替代，不要同时链接两个tick定义或两个TIM2中断。

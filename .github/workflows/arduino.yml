@@ -15,7 +15,9 @@ jobs:
       - uses: arduino/setup-arduino-cli@v2
       - run: arduino-cli core update-index
       - run: arduino-cli core install arduino:avr
-      - name: Compile both complete sketches for Uno
+      - name: Compile library and standalone sketches for Uno
         run: |
           arduino-cli compile --fqbn arduino:avr:uno --libraries DFCom_Arduino DFCom_Arduino/DFCom/examples/DcarON_Stadium
           arduino-cli compile --fqbn arduino:avr:uno DFCom_Arduino/SingleFile/DcarON_Stadium_AllInOne
+          arduino-cli compile --fqbn arduino:avr:uno --build-property compiler.cpp.extra_flags=-DRUN_ONE_LAP=1 --libraries DFCom_Arduino DFCom_Arduino/DFCom/examples/DcarON_Queue
+          arduino-cli compile --fqbn arduino:avr:uno --build-property compiler.cpp.extra_flags=-DRUN_ONE_LAP=1 DFCom_Arduino/SingleFile/DcarON_Queue_AllInOne

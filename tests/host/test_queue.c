@@ -155,6 +155,10 @@ int main(void){
     assert(DFQueue_Begin());a=DFQueue_Rotate(1,.5f);assert(a);
     reply(255,0x22,0);
     assert(!DFQueue_Rotate(1,.5f) && DFQueue_LastNotice()==0x22);
+    /* A prior task may terminate between ACK and the next submission. */
+    assert(DFQueue_Begin());a=DFQueue_Rotate(1,.5f);assert(a);
+    reply(255,0x23,a);
+    assert(!DFQueue_Linear(.1f,0,.1f,0,18) && DFQueue_LastNotice()==0x23);
     capability=6;assert(DFQueue_Begin());a=DFQueue_Rotate(1,.5f);reply(255,0x24,a);
     assert(DFQueue_Wait(a,100)==DF_QUEUE_WAIT_FAULT);
     puts("queue wire, rollover, duplicate, trim, query, failures and fragmented/coalesced RX passed");return 0;

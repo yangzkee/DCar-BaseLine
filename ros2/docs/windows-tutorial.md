@@ -92,7 +92,7 @@ ros2 topic hz /odom
 ros2 launch dcaron_bridge stadium_test.launch.py port:=COM5
 ```
 
-不再另开占用同一串口的桥接节点。需要全向底盘，半径0.30m倒行半圆→后退0.60m→同样倒行半圆→后退0.60m同时转360°；整圈success=true后立即下一圈，无人工触发或圈间等待，Ctrl+C结束。
+不再另开占用同一串口的桥接节点。需要支持圆弧的差速或全向底盘，半径0.30m倒行半圆→后退0.60m→同样倒行半圆→后退0.60m并保持航向；整圈success=true后立即下一圈，无人工触发或圈间等待，Ctrl+C结束。
 
 终端B观察独立遥测和诊断：
 

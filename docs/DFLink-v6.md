@@ -1,6 +1,6 @@
 # DF-Link 运动队列 v6 / v7 / v8
 
-本文适用于 STM32 的 `DFQueue_*` 和 ROS 2 的队列模式。Arduino 操场示例使用无 ID 单段接口。队列版本取自能力回包，不用 DF-Link 外层版本、应用版本或固件文件名推断。
+本文适用于 STM32、Arduino 的 `DFQueue_*` 和 ROS 1 / 2 任务队列。另见 [BDB 与 MapOdom](Tasks-BDB.md)。队列版本取自能力回包，不用 DF-Link 外层版本、应用版本或固件文件名推断。
 
 ## 重点一：连续队列怎样发送、怎样接收
 
@@ -210,7 +210,7 @@ STM32 `car_time_int_s` 是历史字段名，接收代码保存原始timestamp_ms
 
 ## 6. 无任务ID接口的边界
 
-Arduino当前使用无ID帧；STM32也保留独立 `Cmd_Move_*` / `WaitMoveDone`，ROS可显式选择 `motion_protocol: legacy`。
+Arduino 旧版 Stadium 使用无ID帧；STM32也保留独立 `Cmd_Move_*` / `WaitMoveDone`，ROS可显式选择 `motion_protocol: legacy`。
 这类帧不附加任务ID，回包是A=0x6F/B=运动命令、2字节process/notice；profile取0/1/2，不能填16..20。
 它们不是队列的另一种单位模式，不能与活动队列混发。无ID等待的timeout=0可无限等待；队列Wait的0无效，两者不能混用。
 十字标仍走无ID专用接口，不支持混入Trajectory；当前ROS用 `/motion` 单独调用。
@@ -270,14 +270,14 @@ STM32 Example/PatchOnly的集成示例按以下顺序执行：
 1. 初始化车端串口460800/8N1、日志串口115200/8N1；向车端发送零速度，等待约1秒后再发零速度。
 2. 发送 Odom 10Hz连续订阅，间隔20ms后查询状态；服务接收并输出观察日志，等待运动前的3秒启动延时。Odom缺失不自动阻止后续队列握手。
 3. 发送队列能力查询，要求能力值至少为6；查询下一ID，要求编号非零且process=16，表示设备16个队列槽空闲。
-4. 按顺序入队四段：半径0.30m、yaw=+π、speed=-0.15m/s的倒行半圆；x=-0.60m的后退；同样倒行半圆；x=-0.60m同时yaw=+2π。直线speed=+0.15m/s，grade=18。
+4. 按顺序入队四段：半径0.30m、yaw=+π、speed=-0.15m/s的倒行半圆；x=-0.60m的后退；同样倒行半圆；x=-0.60m、yaw=0。直线speed=+0.15m/s，grade=18。
 5. 每次提交等待入队确认或后续有效状态，然后提交下一段；四段提交完成后，逐个等待各 ID 的终态，单独记录警告。不是等待第一段完成才提交第二段。
 6. 四段完成立即回到能力/下一ID握手，开始下一圈；软件没有圈间等待。车端仍可在段末减速或微调，循环不等于全程速度非零。
 7. 任一失败尝试发送取消队列和零速度，停止自动发新任务，不自动改用无ID运动重跑。
 
-ROS默认使用同样的队列编码和四段参数；Arduino使用无ID逐段发送、逐段等待完成的方式，通信时序不同。队列回包与 Odom 遥测分别处理。
+ROS默认使用同样的队列编码和四段参数；Arduino 的 DcarON_Queue 也先入队再收取终态，旧 Stadium 仍逐条等待。队列回包与 Odom 遥测分别处理。
 
-所有平台只订阅、解析和保存 Odom。ROS的 `/odom`、IMU和TF只使用新鲜 Odom，断更超过1秒后不发布旧值，有效新帧到达后恢复。
+操场示例默认只订阅原始 Odom。ROS 2 完整桥的 `/odom`、IMU和TF只使用新鲜 Odom，断更超过1秒后不发布旧值，有效新帧到达后恢复。
 
 ## 9. 串口抓包示例
 
@@ -315,13 +315,13 @@ ROS默认使用同样的队列编码和四段参数；Arduino使用无ID逐段�
 | 内容 | 目前可以确认的范围 |
 |---|---|
 | 外层帧、命令号、字段顺序和缩放 | 可从STM32、Arduino、ROS编码和解析代码直接确认 |
-| 队列能力、任务ID、ACK和DONE | STM32和ROS已实现，Arduino未实现队列 |
+| 队列能力、任务ID、ACK和DONE | STM32、Arduino、ROS 1 和 ROS 2 均已实现 |
 | 遥测长度检查 | STM32/Arduino接受Odom长度至少51且格式号4；ROS要求恰好51字节且格式号4 |
 | 接收地址与帧校验 | STM32在流解析中检查地址；ROS通用Parser只检帧尾与校验，地址由上层消费逻辑过滤 |
-| 圆弧负速度 | STM32队列、ROS队列、Arduino无ID接口允许；STM32无IDCmd_Move_Arc和ROS无ID编码器要求正速度 |
+| 圆弧负速度 | 各平台队列以及 Arduino 无ID接口允许；STM32无IDCmd_Move_Arc和ROS无ID编码器要求正速度 |
 | 车端时间字段 | 客户端接收两个U32原始数；注释称timestamp_ms/us，两个计数的精确关系、回绕和同步规则需车端确认 |
 | 加速度档位、微调容差、最大队列能力 | 客户端只落实档位号与通知码，不包含车端控制器实现或完整限值表 |
 | 丢包重试与幂等性 | 队列客户端以原ID、原字节重试；车端是否去重、结果保存多久，需要车端实现配合 |
 | 固件更新范围 | 本仓库只有客户端，不能据此断言所有车端型号已升级或所有固件均支持上述功能 |
 
-核对源码入口：[STM32发送](../DFCom_Example/HARDWARE/DFCom_Tx.c)、[STM32接收](../DFCom_Example/HARDWARE/DFCom_Rx.c)、[STM32主循环](../DFCom_Example/USER/main.c)、[Arduino](../DFCom_Arduino/DFCom/src/DFCom.cpp)、[ROS公共协议](../ros2/dcaron_bridge/dcaron_bridge/protocol.py)、[ROS队列](../ros2/dcaron_bridge/dcaron_bridge/queue.py)、[ROS无ID运动](../ros2/dcaron_bridge/dcaron_bridge/motion.py)。
+另见 [C 任务实现](../DFCom_Example/HARDWARE/DFTasks.inc)。核对源码入口：[STM32发送](../DFCom_Example/HARDWARE/DFCom_Tx.c)、[STM32接收](../DFCom_Example/HARDWARE/DFCom_Rx.c)、[STM32主循环](../DFCom_Example/USER/main.c)、[Arduino](../DFCom_Arduino/DFCom/src/DFCom.cpp)、[ROS公共协议](../ros2/dcaron_bridge/dcaron_bridge/protocol.py)、[ROS队列](../ros2/dcaron_bridge/dcaron_bridge/queue.py)、[ROS无ID运动](../ros2/dcaron_bridge/dcaron_bridge/motion.py)。
